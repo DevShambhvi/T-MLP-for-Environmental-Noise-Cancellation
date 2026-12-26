@@ -1,0 +1,224 @@
+{
+  "metadata": {
+    "tensorflow_version": "2.21.0",
+    "keras_version": "3.15.1",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "input_shape": [
+      1,
+      5,
+      256
+    ],
+    "frame_size_samples": 256,
+    "hop_size_samples": 128,
+    "warmup_runs": 20,
+    "timed_runs": 300,
+    "batch_size": 1,
+    "timing_scope": "Model call plus output materialization. Excludes audio I/O, window/context construction, and overlap-add. Host benchmark only."
+  },
+  "models": {
+    "MLP-5Frame-FP32": {
+      "artifact": "saved_models\\MLP_5frame_best.keras",
+      "size_bytes": 10266403,
+      "size_mb": 9.790804862976074,
+      "parameters": 852992,
+      "input_shape": [
+        null,
+        5,
+        256
+      ],
+      "eager": {
+        "mean_ms": 6.902264999992743,
+        "median_ms": 6.627750000006927,
+        "p95_ms": 10.857125000029557,
+        "p99_ms": 15.69626700013486,
+        "min_ms": 3.3324000000902743,
+        "max_ms": 22.695899999689573,
+        "throughput_calls_per_second": 144.87997780453975,
+        "median_over_hop_deadline": 0.8284687500008658,
+        "p95_over_hop_deadline": 1.3571406250036946,
+        "median_over_window_duration": 0.4142343750004329
+      },
+      "tf_function_graph": {
+        "mean_ms": 1.1518750000050204,
+        "median_ms": 1.0455499998442974,
+        "p95_ms": 2.0040799998014336,
+        "p99_ms": 2.503333999984533,
+        "min_ms": 0.6170000001475273,
+        "max_ms": 3.3801999998104293,
+        "throughput_calls_per_second": 868.1497558290973,
+        "median_over_hop_deadline": 0.13069374998053718,
+        "p95_over_hop_deadline": 0.2505099999751792,
+        "median_over_window_duration": 0.06534687499026859
+      }
+    },
+    "GRU-5Frame-FP32": {
+      "artifact": "saved_models\\GRU_5frame_best.keras",
+      "size_bytes": 2835104,
+      "size_mb": 2.703765869140625,
+      "parameters": 231168,
+      "input_shape": [
+        null,
+        5,
+        256
+      ],
+      "eager": {
+        "mean_ms": 178.76041233331307,
+        "median_ms": 150.70894999985285,
+        "p95_ms": 354.9098749998393,
+        "p99_ms": 655.6588509999618,
+        "min_ms": 91.30690000029063,
+        "max_ms": 1322.7219000000332,
+        "throughput_calls_per_second": 5.594079734697748,
+        "median_over_hop_deadline": 18.838618749981606,
+        "p95_over_hop_deadline": 44.36373437497991,
+        "median_over_window_duration": 9.419309374990803
+      },
+      "tf_function_graph": {
+        "mean_ms": 1.6813763333402676,
+        "median_ms": 1.4690000000427972,
+        "p95_ms": 2.8805100001136457,
+        "p99_ms": 5.285131999826261,
+        "min_ms": 1.2212000001454726,
+        "max_ms": 8.135200000197074,
+        "throughput_calls_per_second": 594.7508479635686,
+        "median_over_hop_deadline": 0.18362500000534965,
+        "p95_over_hop_deadline": 0.3600637500142057,
+        "median_over_window_duration": 0.09181250000267482
+      }
+    },
+    "TMLP-5Frame-FP32": {
+      "artifact": "saved_models\\TMLP_5frame_best.keras",
+      "size_bytes": 1027245,
+      "size_mb": 0.9796571731567383,
+      "parameters": 82432,
+      "input_shape": [
+        null,
+        5,
+        256
+      ],
+      "eager": {
+        "mean_ms": 5.375361999993705,
+        "median_ms": 5.181749999792373,
+        "p95_ms": 6.836654999892744,
+        "p99_ms": 8.15889599981801,
+        "min_ms": 4.403000000365864,
+        "max_ms": 12.648800000079063,
+        "throughput_calls_per_second": 186.03398245572507,
+        "median_over_hop_deadline": 0.6477187499740467,
+        "p95_over_hop_deadline": 0.854581874986593,
+        "median_over_window_duration": 0.32385937498702333
+      },
+      "tf_function_graph": {
+        "mean_ms": 0.4792786666621396,
+        "median_ms": 0.406950000069628,
+        "p95_ms": 0.9255349999648389,
+        "p99_ms": 1.1966080001639052,
+        "min_ms": 0.3019000000676897,
+        "max_ms": 1.6123000000334287,
+        "throughput_calls_per_second": 2086.4688323482906,
+        "median_over_hop_deadline": 0.0508687500087035,
+        "p95_over_hop_deadline": 0.11569187499560486,
+        "median_over_window_duration": 0.02543437500435175
+      }
+    },
+    "TMLP-5Frame-FP32-TFLite": {
+      "artifact": "saved_models\\TMLP_5frame_fp32.tflite",
+      "size_bytes": 333536,
+      "size_mb": 0.318084716796875,
+      "parameters": null,
+      "input_shape": [
+        1,
+        5,
+        256
+      ],
+      "input_dtype": "<class 'numpy.float32'>",
+      "output_dtype": "<class 'numpy.float32'>",
+      "input_quantization": [
+        0.0,
+        0
+      ],
+      "output_quantization": [
+        0.0,
+        0
+      ],
+      "tflite_batch1": {
+        "mean_ms": 0.014746666676425471,
+        "median_ms": 0.013300000318849925,
+        "p95_ms": 0.01951000024291716,
+        "p99_ms": 0.06770599980882225,
+        "min_ms": 0.009699999736767495,
+        "max_ms": 0.15410000014526304,
+        "throughput_calls_per_second": 67811.93485566703,
+        "median_over_hop_deadline": 0.0016625000398562406,
+        "p95_over_hop_deadline": 0.002438750030364645,
+        "median_over_window_duration": 0.0008312500199281203
+      }
+    },
+    "TMLP-5Frame-PTQ-INT8": {
+      "artifact": "saved_models\\TMLP_5frame_PTQ_int8.tflite",
+      "size_bytes": 99616,
+      "size_mb": 0.095001220703125,
+      "parameters": null,
+      "input_shape": [
+        1,
+        5,
+        256
+      ],
+      "input_dtype": "<class 'numpy.int8'>",
+      "output_dtype": "<class 'numpy.int8'>",
+      "input_quantization": [
+        0.008417273871600628,
+        -4
+      ],
+      "output_quantization": [
+        0.0029264013282954693,
+        -15
+      ],
+      "tflite_batch1": {
+        "mean_ms": 0.010658999990482698,
+        "median_ms": 0.009299999874201603,
+        "p95_ms": 0.012734999859276295,
+        "p99_ms": 0.028381000383887675,
+        "min_ms": 0.00779999982114532,
+        "max_ms": 0.13119999994160025,
+        "throughput_calls_per_second": 93817.43136250012,
+        "median_over_hop_deadline": 0.0011624999842752004,
+        "p95_over_hop_deadline": 0.0015918749824095368,
+        "median_over_window_duration": 0.0005812499921376002
+      }
+    },
+    "TMLP-5Frame-QAT-INT8": {
+      "artifact": "saved_models\\TMLP_5frame_QAT_int8.tflite",
+      "size_bytes": 90640,
+      "size_mb": 0.0864410400390625,
+      "parameters": null,
+      "input_shape": [
+        1,
+        5,
+        256
+      ],
+      "input_dtype": "<class 'numpy.int8'>",
+      "output_dtype": "<class 'numpy.int8'>",
+      "input_quantization": [
+        0.07245105504989624,
+        3
+      ],
+      "output_quantization": [
+        0.002257722429931164,
+        -1
+      ],
+      "tflite_batch1": {
+        "mean_ms": 0.011187000004611036,
+        "median_ms": 0.00940000018090359,
+        "p95_ms": 0.014315000180431529,
+        "p99_ms": 0.048395000039817934,
+        "min_ms": 0.007500000265281415,
+        "max_ms": 0.08239999988290947,
+        "throughput_calls_per_second": 89389.46988359898,
+        "median_over_hop_deadline": 0.0011750000226129487,
+        "p95_over_hop_deadline": 0.001789375022553941,
+        "median_over_window_duration": 0.0005875000113064743
+      }
+    }
+  }
+}

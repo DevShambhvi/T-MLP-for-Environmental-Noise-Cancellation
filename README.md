@@ -1,490 +1,189 @@
-# T-MLP for Environmental Noise Cancellation
+# T-MLP Environmental Noise Cancellation
 
-> **A lightweight Temporal-MLP investigation for waveform-based speech enhancement on resource-constrained edge devices**
+An experimental waveform speech-enhancement project comparing a five-frame MLP, bidirectional GRU, and Temporal-MLP (T-MLP), with post-training and quantization-aware INT8 TFLite exports of the T-MLP.
 
-This project investigates whether a compact Temporal Multi-Layer Perceptron (T-MLP) can provide useful speech-enhancement performance with fewer parameters than a conventional multilayer perceptron (MLP), while exploring the trade-offs among reconstruction quality, speech intelligibility, model size, and inference latency.
+> **Status:** Research prototype. Current results are preliminary and do not show reliable improvement over noisy input on speech intelligibility or SI-SDR. No earbud or other target-device deployment has been validated.
 
-The experiments use clean speech from **LibriSpeech** and environmental noise from **ESC-50**. The current unified evaluation compares three saved FP32 models: MLP, T-MLP, and GRU. A separate T-MLP quantization-aware training (QAT) experiment exists, but it is **not included in the unified comparison reported below**.
+## Project goal
 
-> **Project status:** Experimental research project. The reported results are from the current evaluation run on a 100-sample held-out test set. They do not establish real-time performance or production readiness on earbuds or other embedded hardware.
+The project investigates whether a compact neural model can predict a clean speech frame from nearby noisy audio frames. It compares model quality, checkpoint size, and host-side inference latency. The intended edge-audio use case is motivation for the experiment, not a demonstrated deployment claim.
 
-## Table of contents
+## Pipeline
 
-- [Motivation](#motivation)
-- [Objectives](#objectives)
-- [Pipeline overview](#pipeline-overview)
-- [Datasets](#datasets)
-- [Dataset generation and preprocessing](#dataset-generation-and-preprocessing)
-- [Input representation](#input-representation)
-- [Models](#models)
-  - [MLP baseline](#mlp-baseline)
-  - [Temporal-MLP](#temporal-mlp)
-  - [GRU baseline](#gru-baseline)
-  - [T-MLP QAT experiment](#t-mlp-qat-experiment)
-- [Evaluation protocol](#evaluation-protocol)
-- [Evaluation metrics](#evaluation-metrics)
-- [Current results](#current-results)
-- [Results by input SNR](#results-by-input-snr)
-- [Interpretation](#interpretation)
-- [Efficiency and latency notes](#efficiency-and-latency-notes)
-- [Known issues and limitations](#known-issues-and-limitations)
-- [Reproducibility](#reproducibility)
-- [Expected repository structure](#expected-repository-structure)
-- [Roadmap](#roadmap)
-- [Research direction](#research-direction)
-- [Datasets and acknowledgements](#datasets-and-acknowledgements)
-- [License](#license)
+LibriSpeech clean speech ─┐
+                          ├─> mono, 16 kHz ─> SNR-controlled mixing
+ESC-50 environmental noise┘                         │
+                                                    ▼
+                                    noisy/clean waveform pairs (.npz)
+                                                    │
+                                                    ▼
+                                256-sample frames, 128-sample hop
+                                                    │
+                                                    ▼
+                             five neighboring frames -> clean center frame
+                                                    │
+                           ┌────────────────────────┼──────────────────────┐
+                           ▼                        ▼                      ▼
+                       MLP-5Frame              GRU-5Frame             T-MLP-5Frame
+                                                    │                      │
+                                                    │                 QAT / PTQ INT8
+                                                    ▼
+                              overlap-add reconstruction and evaluation
 
-## Motivation
 
-Speech enhancement on small audio devices differs from inference on a desktop or server. An eventual earbud-class implementation would need to balance:
-
-- Speech quality and intelligibility
-- Parameter count and model storage
-- Computational cost and runtime memory
-- End-to-end latency
-- Quantization compatibility
-- Power consumption
-
-This project explores a lightweight waveform-based model and compares it with conventional MLP and recurrent GRU baselines. The target application is a motivation for the work, not a claim that the current models have already been deployed or validated on TWS hardware.
-
-## Objectives
-
-1. **Waveform reconstruction:** Estimate clean speech from noisy waveform input.
-2. **Model-size comparison:** Compare parameter count and saved checkpoint size.
-3. **Speech-enhancement evaluation:** Assess reconstruction error, SI-SDR improvement, and STOI.
-4. **SNR-specific analysis:** Check how results vary across different input noise levels.
-5. **Future deployment investigation:** Explore QAT, integer quantization, TensorFlow Lite, and representative edge-device benchmarks.
-
-## Pipeline overview
-
-```text
-LibriSpeech clean speech ──> Audio preprocessing ──┐
-                                                   ├──> SNR-controlled mixing
-ESC-50 environmental noise ─> Audio preprocessing ┘
-                                                            │
-                                                            ▼
-                                                 Noisy speech mixtures
-                                                            │
-                                                            ▼
-                                                256-sample waveform windows
-                                                            │
-                                   ┌────────────────────────┼──────────────────────┐
-                                   ▼                        ▼                      ▼
-                                  MLP                      T-MLP                  GRU
-                                   └────────────────────────┼──────────────────────┘
-                                                            ▼
-                                               Enhanced waveform predictions
-                                                            │
-                                                            ▼
-                                  MSE / RMSE / MAE / SI-SDR / SI-SDR improvement / STOI
-                                                            │
-                                                            ▼
-                                              Model-size and latency analysis
-```
-
-## Datasets
-
-The project uses two public audio datasets.
-
-### LibriSpeech — clean speech
-
-| Property | Value |
-|---|---:|
-| Files inspected | 5,323 |
-| Target sample rate | 16,000 Hz |
-| Channel format | Mono |
-| Total duration reported during inspection | Approximately 647.48 minutes |
-
-LibriSpeech provides clean speech recordings used as the reference signal.
-
-### ESC-50 — environmental noise
-
-| Property | Value |
-|---|---:|
-| Files inspected | 2,000 |
-| Original sample rate | 44,100 Hz |
-| Channel format | Mono |
-| Total duration reported during inspection | Approximately 166.67 minutes |
-
-ESC-50 provides environmental sounds used to create noisy mixtures. Noise audio is resampled to the target sample rate before mixing.
-
-These figures describe the files inspected during project preparation; they should not be interpreted as proof that every file from either original dataset is used in each generated split.
-
-## Dataset generation and preprocessing
+## Data preparation
 
 ### Audio preprocessing
 
-The preprocessing pipeline uses:
+`data_pipeline/data_preprocessing.py` loads audio as `float32`, averages channels to mono, checks for empty/non-finite values, and resamples to 16 kHz with `scipy.signal.resample_poly`.
 
-- `soundfile` to load audio
-- `numpy` for waveform handling and validation
-- `scipy.signal.resample_poly` for resampling
+### Mixture generation
 
-The target representation is **16 kHz, mono, floating-point waveform audio**. Stereo input is converted to mono by averaging channels. Empty waveforms and non-finite values are checked before use.
+`data_pipeline/mixing.py` scales environmental noise to a requested SNR using whole-recording mean-square power, then adds it to clean speech. The dataset uses target SNRs of **−5, 0, +5, +10, and +15 dB**.
 
-### Noisy-speech generation
+Noise longer than speech is cropped at a random offset. Noise shorter than speech is repeated. The current implementation does not clip or normalize the final sum; some mixtures can exceed `[-1, 1]`.
 
-Clean speech and environmental noise are mixed at five target signal-to-noise ratios:
+### Splits
 
-- −5 dB
-- 0 dB
-- +5 dB
-- +10 dB
-- +15 dB
+`data_pipeline/dataset.py` separates LibriSpeech speakers approximately 80/10/10 for train/validation/test, then generates:
 
-The generated dataset currently contains 1,000 saved mixtures:
-
-| Split | Mixtures |
-|---|---:|
-| Training | 800 |
-| Validation | 100 |
-| Test | 100 |
-| **Total** | **1,000** |
-
-The intended distribution is 200 mixtures per target SNR across the full dataset. The generated samples retain the noisy waveform, clean reference waveform, source filenames, and target SNR.
-
-The split and generation configuration uses a random seed of `42`. The number of overlapping windows produced from these mixtures is much larger than the number of distinct mixture configurations; overlapping windows should not be treated as independent recordings.
-
-### Important waveform-range limitation
-
-The current mixing implementation adds scaled noise to clean speech without clipping or normalizing the resulting sum. A previous inspection found some mixed waveform values outside the conventional `[-1, 1]` range. The current reported evaluation should therefore be interpreted in light of the actual stored waveform amplitudes and the current mixing implementation.
-
-This README does **not** claim that this issue has been corrected, and the published results should not be described as results from a corrected or regenerated dataset.
-
-## Input representation
-
-The models process short waveform windows.
-
-| Parameter | Value |
-|---|---:|
-| Sample rate | 16,000 Hz |
-| Window size | 256 samples |
-| Window duration | 16 ms |
-| Hop size | 128 samples |
-| Hop duration | 8 ms |
-
-At 16 kHz, a 256-sample window spans \(256 / 16000 = 0.016\) seconds, or 16 ms. A 128-sample hop corresponds to 8 ms.
-
-The window and hop describe the audio framing configuration. They do not, by themselves, establish end-to-end real-time performance.
-
-## Models
-
-The unified evaluation compares the saved **MLP**, **T-MLP**, and **GRU** checkpoints. Parameter counts and checkpoint sizes in the results section are taken from the current evaluation outputs; these measured values take precedence over older architecture estimates elsewhere in project notes.
-
-### MLP baseline
-
-The MLP is the conventional fully connected baseline. Its current evaluated checkpoint contains **328,704 parameters**.
-
-It provides a larger dense-network reference for comparison with the compact T-MLP.
-
-### Temporal-MLP
-
-The T-MLP is the proposed lightweight model. Its design uses compact dense transformations and temporal-window processing to estimate a clean waveform window.
-
-The currently evaluated checkpoint contains **19,137 parameters** and has a reported checkpoint size of **0.286 MB**. This is approximately **94.2% fewer parameters** than the evaluated MLP checkpoint.
-
-The current checkpoint's measured parameter count is used in the results, rather than the earlier approximate architecture count of 18,881.
-
-### GRU baseline
-
-The GRU provides a recurrent baseline for comparison with the MLP-based approaches. Its evaluated checkpoint contains **37,889 parameters** and has a reported checkpoint size of **0.467 MB**.
-
-In the current unified evaluation, the GRU achieves the strongest mean SI-SDR improvement and lowest mean MSE and MAE, but its measured host-side latency is substantially higher than that of the MLP and T-MLP.
-
-### T-MLP QAT experiment
-
-A separate quantization-aware training experiment was developed to investigate a possible path toward quantized inference. The earlier QAT implementation differs from the FP32 T-MLP architecture, including differences involving Dropout and Layer Normalization.
-
-An earlier QAT run reported MSE of 0.00368405, RMSE of 0.06069640, and MAE of 0.04045161, alongside training instability. These are **historical preliminary results from a separate run**, not results from the current unified evaluation. They should not be compared directly with the unified table as if they were produced under an identical protocol.
-
-No claim is made here that an exported INT8 model has been validated or benchmarked on target hardware.
-
-## Evaluation protocol
-
-The current unified evaluation uses:
-
-| Setting | Configuration |
-|---|---|
-| Test set | 100 held-out test samples |
-| Sample rate | 16,000 Hz |
-| Window size | 256 samples (16 ms) |
-| Hop size | 128 samples (8 ms) |
-| Target SNRs | −5, 0, 5, 10, 15 dB |
-| Models in unified comparison | MLP, T-MLP, GRU |
-| Speech-intelligibility metric | STOI available |
-| Latency modes | Batch-1 eager and `tf.function` graph mode |
-
-The same test set is used for the three models in the current unified comparison. Results are reported as means over the evaluation set, with per-SNR results reported separately below.
-
-The latency benchmark used 20 warm-up runs and 300 timed repetitions per mode. Graph tracing was excluded from the timed graph-mode repetitions. These measurements describe the current host TensorFlow/Keras execution path and are not measurements from an earbud, microcontroller, DSP, or other target edge device.
-
-## Evaluation metrics
-
-### Waveform reconstruction
-
-- **MSE (Mean Squared Error):** Mean squared difference between the predicted and clean waveform samples.
-- **RMSE (Root Mean Squared Error):** Square root of MSE, expressed on the waveform amplitude scale.
-- **MAE (Mean Absolute Error):** Mean absolute difference between predicted and clean waveform samples.
-
-Lower MSE, RMSE, and MAE indicate lower sample-wise reconstruction error, but they do not fully characterize perceived speech quality.
-
-### Speech quality and intelligibility
-
-- **SI-SDR:** Scale-Invariant Signal-to-Distortion Ratio. Higher values generally indicate better scale-invariant reconstruction.
-- **SI-SDR improvement:** The change in SI-SDR from the noisy input to the enhanced output. Positive values indicate improvement relative to the noisy baseline; negative values indicate degradation under this metric.
-- **STOI:** Short-Time Objective Intelligibility. Higher values generally indicate better estimated speech intelligibility.
-
-The unified results report SI-SDR improvement and STOI. The README does not report a separate SDR result because one is not included in the current results table.
-
-## Current results
-
-The following results are from the current unified evaluation outputs.
-
-| Metric | MLP | T-MLP | GRU |
-|---|---:|---:|---:|
-| Parameters | 328,704 | **19,137** | 37,889 |
-| Checkpoint size (MB) | 3.786 | **0.286** | 0.467 |
-| Mean MSE | 0.001460 | 0.001473 | **0.000905** |
-| Mean RMSE | 0.03400 | 0.03371 | **0.02536** |
-| Mean MAE | 0.019815 | 0.021969 | **0.015349** |
-| Mean SI-SDR (dB) | 2.137 | 5.118 | **6.527** |
-| Mean SI-SDR improvement (dB) | −2.856 | +0.125 | **+1.534** |
-| Mean STOI | 0.6764 | **0.8433** | 0.8295 |
-| Graph-mode median latency (ms) | 1.096 | **0.979** | 24.226 |
-| Graph-mode p95 latency (ms) | 2.405 | **1.923** | 35.593 |
-
-**Checkpoint size** is the size reported for the saved model file in this evaluation. It is not a measurement of runtime RAM use or the size of a fully optimized deployment binary.
-
-### Results by input SNR
-
-Each SNR group contains 20 test samples.
-
-| Target SNR | MLP SI-SDR improvement (dB) | T-MLP SI-SDR improvement (dB) | GRU SI-SDR improvement (dB) | MLP STOI | T-MLP STOI | GRU STOI |
-|---:|---:|---:|---:|---:|---:|---:|
-| −5 dB | +0.682 | +1.290 | **+4.303** | 0.554 | 0.670 | **0.683** |
-| 0 dB | +1.437 | +0.589 | **+4.287** | 0.669 | **0.842** | 0.820 |
-| +5 dB | −1.211 | −0.197 | **+1.837** | 0.711 | **0.882** | 0.858 |
-| +10 dB | −6.230 | −0.409 | **−0.339** | 0.722 | **0.890** | 0.874 |
-| +15 dB | −8.958 | −0.649 | **−2.417** | 0.727 | **0.932** | 0.913 |
-
-The SI-SDR improvement values show that enhancement behavior depends on input SNR. In this run, all three models have negative mean SI-SDR improvement at +10 dB and +15 dB. The GRU is less negative than the other models at +10 dB, but its mean SI-SDR improvement is also negative at +15 dB.
-
-The STOI and SI-SDR metrics do not rank the models identically. This is one reason to avoid selecting a model from a single metric.
-
-## Interpretation
-
-The current results suggest a trade-off rather than one universally best model.
-
-- **T-MLP is the smallest model** in this comparison, with 19,137 parameters and a 0.286 MB checkpoint. It has the highest mean STOI in this run.
-- **GRU has the strongest mean distortion/error results** in this evaluation: the lowest mean MSE, RMSE, and MAE, and the highest mean SI-SDR and SI-SDR improvement. Its measured graph-mode latency is much higher than that of MLP and T-MLP.
-- **MLP is the largest checkpoint** and has negative mean SI-SDR improvement in this run, despite a lower mean MSE than T-MLP by a small margin.
-- **Performance varies with SNR.** All three models show negative mean SI-SDR improvement in the two highest-SNR groups, so the current results do not support a claim of consistent improvement in every condition.
-
-T-MLP's compactness and STOI result make it worth further investigation for constrained inference. However, this experiment alone does not prove that it will outperform the GRU in perceived quality, energy use, or deployment performance.
-
-## Efficiency and latency notes
-
-### Model size
-
-Relative to the evaluated MLP checkpoint, T-MLP has approximately:
-
-- **94.2% fewer parameters**
-- **92.4% smaller checkpoint size**, based on the reported file sizes
-
-These are model-file and parameter-count comparisons. They do not automatically translate to the same reductions in runtime memory, power, or total device cost.
-
-### Host-side latency
-
-The graph-mode latency results are:
-
-| Model | Median (ms) | 95th percentile (ms) |
+| Split | Mixtures | Target-SNR balance |
 |---|---:|---:|
-| MLP | 1.096 | 2.405 |
-| T-MLP | **0.979** | **1.923** |
-| GRU | 24.226 | 35.593 |
+| Train | 800 | 160 per SNR |
+| Validation | 100 | 20 per SNR |
+| Test | 100 | 20 per SNR |
 
-The input window spans 16 ms and the hop spans 8 ms. The GRU's measured graph-mode median latency exceeds both values, while the MLP and T-MLP measurements are below them in this particular benchmark.
+Each archive stores `noisy_speech`, `clean_speech`, source filenames, and target SNR. Speech speakers are split, but the same noise collection is available across splits. File selection is with replacement, so source recordings may appear in more than one mixture. The exact noise crop offset is not saved.
 
-This comparison is **not a real-time guarantee**. The measurements are host-side TensorFlow/Keras timings; actual end-to-end streaming performance depends on preprocessing, buffering, overlap handling, framework/runtime overhead, target hardware, and scheduling. No embedded-device latency, power consumption, or runtime-memory benchmark has been completed.
+Raw audio and processed mixtures are excluded from Git by `.gitignore`. Obtain the source datasets separately and regenerate the processed data when needed.
 
-## Known issues and limitations
+## Five-frame task and models
 
-### 1. Limited number of distinct test mixtures
+The shared frame size is **256 samples (16 ms)** and the hop is **128 samples (8 ms)**. Each example contains five consecutive overlapping frames, with the middle clean frame as the target. The combined input context spans 768 samples, or 48 ms. Two later frames are available when predicting the center frame, so this setup uses future context and adds lookahead in a streaming system.
 
-The held-out test set contains 100 mixtures, with 20 mixtures per target SNR. The large number of overlapping windows does not increase the number of independent source recordings or mixture configurations to the same degree. Results should be treated as preliminary.
+At recording boundaries, context construction repeats the first or last frame. Predicted center frames are joined with overlap-add, averaging values covered by multiple frames.
 
-### 2. Waveform amplitude range
+All models use MSE as the training loss, Adam with learning rate `0.001`, batch size 32, and up to 10 epochs. Checkpoints are selected using validation loss.
 
-The current mixing code does not clip or normalize the sum after adding scaled noise. Previous inspection found waveform values outside `[-1, 1]`. This can affect interpretation of waveform-based metrics and may matter for deployment formats with constrained amplitude ranges. The results reported here are from the existing data and checkpoints; this README does not claim the data were regenerated or corrected.
+### MLP-5Frame
 
-### 3. Degradation at higher input SNR
+Input `(5, 256)` is flattened to 1,280 values, then passed through Dense(512), Dense(256), and a linear 256-sample output layer. This gives the MLP access to the full five-frame context.
 
-Mean SI-SDR improvement is negative for all three models at +10 dB and +15 dB. The current models may alter already relatively clean speech in ways that worsen SI-SDR. This behavior should be retained in the analysis rather than hidden by reporting only aggregate metrics.
+### GRU-5Frame
 
-### 4. Metric trade-offs
+Two bidirectional GRU layers with 64 units each process five time steps, each containing 256 waveform samples. The center-step representation predicts the clean center frame. Hidden state is used within each five-frame example and resets between examples.
 
-The model with the best MSE/MAE or SI-SDR is not necessarily the model with the highest STOI or the best perceived audio. Listening tests and additional carefully controlled evaluations would provide useful complementary evidence.
+### T-MLP-5Frame
 
-### 5. QAT is a separate preliminary experiment
+Dense(64) projects each frame; the five projected frames are flattened and passed through Dense(128), Dropout(0.1), Dense(64), and a linear 256-sample output. Flattening before the later dense layers allows the model to combine information across the five frames.
 
-The existing QAT architecture differs from the FP32 T-MLP, and its earlier run showed instability. QAT metrics are not included in the current unified model comparison. Quantized deployment remains future work.
+### T-MLP quantization
 
-### 6. No target-device validation
+The QAT notebook transfers weights from the five-frame FP32 T-MLP into a legacy-Keras model, fine-tunes with fake quantization, and exports a full-integer TFLite model. The recorded run used TensorFlow 2.22.0 and TFMOT 0.8.1; early stopping restored the best validation weights from epoch 2. The `.tflite` file has INT8 input/output tensors. A separate PTQ export is also present.
 
-No validated INT8 deployment, target-device latency, power, or runtime-memory result is reported. The project is motivated by earbud-class edge devices, but production readiness has not been demonstrated.
+## Evaluation
 
-### 7. Reproducibility and environment
+`evaluation/evaluation_all_models.ipynb` evaluates the three FP32 Keras models and the QAT INT8 TFLite model on the same 100 test recordings. STOI is called with the clean reference first and the estimate second. Metrics are computed per recording and then macro-averaged across recordings. Results are also grouped by input SNR.
 
-The recorded evaluation environment includes TensorFlow 2.21.0, Keras 3.15.1, and Windows 10. Results can vary with software versions, hardware, execution mode, and saved checkpoint versions.
+Metrics:
 
-## Reproducibility
+- **MSE, RMSE, MAE:** waveform error; lower is better.
+- **SI-SDR improvement:** enhanced SI-SDR minus noisy-input SI-SDR; positive means improvement under this metric.
+- **STOI:** objective speech-intelligibility estimate; higher is better.
 
-The project uses the following core configuration:
+The evaluation artifacts are in `evaluation/results/`. The combined report is `evaluation_all_5frame.json`; separate per-model reports retain per-recording and per-SNR details.
 
-```text
-Sample rate:       16,000 Hz
-Channels:          Mono
-Window size:       256 samples (16 ms)
-Hop size:          128 samples (8 ms)
-Target SNRs:       -5, 0, +5, +10, +15 dB
-Train mixtures:    800
-Validation:        100
-Test mixtures:     100
-Random seed:       42
-```
+### Current five-frame results
 
-Core preprocessing dependencies include:
+| Model | Parameters | File size | Mean MSE ↓ | Mean STOI ↑ | Mean SI-SDR improvement ↑ |
+|---|---:|---:|---:|---:|---:|
+| Noisy input baseline | — | — | 0.003262 | **0.8438** | 0 dB reference |
+| MLP-5Frame-FP32 | 852,992 | 9.791 MB | 0.001667 | 0.6646 | −4.169 dB |
+| GRU-5Frame-FP32 | 231,168 | 2.704 MB | **0.001323** | **0.7250** | **−1.846 dB** |
+| TMLP-5Frame-FP32 | 82,432 | 0.980 MB | 0.001604 | 0.6506 | −4.506 dB |
+| TMLP-5Frame-INT8 (QAT) | — | **0.086 MB** | 0.001586 | 0.6078 | −5.714 dB |
 
-- Python
-- NumPy
-- SoundFile
-- SciPy
-- TensorFlow / Keras
-- A STOI implementation for intelligibility evaluation
+Although the models reduce mean MSE, each has lower mean STOI than the noisy input and negative mean SI-SDR improvement. GRU is strongest among these models on the reported aggregate quality metrics, but it still does not outperform the noisy baseline on mean STOI or SI-SDR improvement. The INT8 T-MLP is smallest, but its STOI and SI-SDR improvement are worse than the FP32 T-MLP. These findings do not demonstrate successful overall noise cancellation.
 
-Install the packages specified by the repository's `requirements.txt` if available. The exact command and file paths may need to be adjusted to match the checked-out repository layout.
+### SI-SDR improvement by input SNR
 
-The evaluation script used for the unified run is `evaluation/evaluation_all.py`. From the repository root, the intended invocation is:
+| Input SNR | MLP-5Frame | GRU-5Frame | T-MLP-5Frame | T-MLP INT8 QAT |
+|---:|---:|---:|---:|---:|
+| −5 dB | −0.528 dB | **+1.603 dB** | −0.364 dB | −0.795 dB |
+| 0 dB | +0.192 dB | **+2.333 dB** | +0.073 dB | −1.020 dB |
+| +5 dB | −2.250 dB | **−0.469 dB** | −2.686 dB | −4.601 dB |
+| +10 dB | −7.695 dB | **−5.076 dB** | −8.378 dB | −9.545 dB |
+| +15 dB | −10.561 dB | **−7.620 dB** | −11.177 dB | −12.611 dB |
+
+All models degrade SI-SDR at +5 dB and above in this run. This points to over-processing at higher input SNRs and is an area for follow-up work.
+
+## Host-side latency benchmark
+
+`evaluation/benchmark_diagnostic.py` benchmarks a batch-one context from a test recording, using 20 warmups and 300 timed runs. Keras models are measured in eager and `tf.function` graph modes; the table below shows graph-mode Keras and batch-one TFLite results from the saved benchmark JSON.
+
+| Artifact | Mode | Median | p95 | File size |
+|---|---|---:|---:|---:|
+| MLP-5Frame-FP32 | `tf.function` | 1.046 ms | 2.004 ms | 9.791 MB |
+| GRU-5Frame-FP32 | `tf.function` | 1.469 ms | 2.881 ms | 2.704 MB |
+| TMLP-5Frame-FP32 | `tf.function` | 0.407 ms | 0.926 ms | 0.980 MB |
+| TMLP-5Frame-FP32-TFLite | TFLite batch 1 | 0.013 ms | 0.020 ms | 0.318 MB |
+| TMLP-5Frame-PTQ-INT8 | TFLite batch 1 | 0.009 ms | 0.013 ms | 0.095 MB |
+| TMLP-5Frame-QAT-INT8 | TFLite batch 1 | 0.009 ms | 0.014 ms | 0.086 MB |
+
+The benchmark ran on Windows 10 with TensorFlow 2.21.0 and Keras 3.15.1, using CPU execution. It includes model calls and output materialization but excludes audio I/O, frame/context construction, input/output quantization conversion, and overlap-add. These are host measurements, not end-to-end streaming or target-device measurements. The results are in `evaluation/results/benchmark_5frame.json`.
+
+## Run and reproduce
+
+### Local data pipeline
+
+From the project root, after placing the source audio under `data/speech/` and `data/noise/`:
 
 ```bash
-python evaluation/evaluation_all.py
+python data_pipeline/inspect_data.py
+python data_pipeline/dataset.py
+python data_pipeline/check_amplitude.py
 ```
 
-The script expects the existing test data and model checkpoints to be available at the paths configured in the script. Do not assume that running evaluation will recreate missing data or checkpoints.
+The model-training notebooks expect the project at `/content/drive/MyDrive/T-MLP` in Google Colab. Mount Drive and update that path if your folder differs. The QAT notebook requires `tf-keras` and `tensorflow-model-optimization`; set `TF_USE_LEGACY_KERAS=1` before importing TensorFlow in that runtime.
 
-### Expected evaluation artifacts
+### Benchmark
 
-The current evaluation produces these result files:
+From the repository root:
 
-```text
-evaluation/results/
-├── evaluation_results.json
-├── model_summary.csv
-├── per_snr_results.csv
-└── utterance_results.csv
+```bash
+python evaluation/benchmark_diagnostic.py
 ```
 
-These artifacts contain aggregate metrics, model summaries, SNR-specific results, and per-utterance results. Preserve the result files alongside the checkpoints if you want the published tables to remain traceable to a specific evaluation run.
+The benchmark requires the five-frame saved models and processed test set. It writes `evaluation/results/benchmark_5frame.json`.
 
-### Checkpoints used in the unified comparison
+## Known limitations and next work
 
-```text
-saved_models/
-├── MLP_best.keras
-├── TMLP_best.keras
-└── GRU_best.keras
-```
+- Only 100 generated test mixtures are used, with 20 at each SNR; repeated source recordings and overlapping frames are not independent samples.
+- Noise sources are not held out by split, so unseen-noise generalization has not been established.
+- The mixture code does not clip or normalize after noise addition; some amplitudes can exceed `[-1, 1]`.
+- MSE training does not ensure intelligibility improvement. Listening tests and losses that better reflect perceptual or spectral quality are needed.
+- All four current enhanced outputs score below the noisy baseline on mean STOI; all mean SI-SDR improvements are negative.
+- The QAT representative set uses a limited number of contexts from the first training files rather than a documented SNR-stratified calibration set.
+- QAT quality is worse than the FP32 T-MLP on mean STOI and SI-SDR improvement in the current test run.
+- The test set has already been used for repeated diagnostics and comparisons; future model selection should use validation data and treat a new held-out test set as the final check.
+- No listening study, target-device latency, power, or runtime-memory validation is reported.
 
-A separate `TMLP_QAT_best.keras` checkpoint has been mentioned in the project, but it is not part of the current unified evaluation table. Before publishing, verify that the exact checkpoint files in the repository are the same files used to produce the reported evaluation artifacts.
+Recommended next work is to improve the FP32 enhancement behavior first, including preserving already-clean speech, then repeat QAT on a stronger FP32 checkpoint and evaluate a new held-out test set.
 
-## Expected repository structure
+## Repository contents
 
-The layout below is a reference structure; actual folder names can differ in the working repository.
+data_pipeline/                 Preprocessing, mixing, generation, inspection
+models/                        Colab training and evaluation notebooks
+saved_models/                  Five-frame FP32 and TFLite checkpoints
+evaluation/evaluation_all_models.ipynb
+                               Unified five-frame quality evaluation
+evaluation/benchmark_diagnostic.py
+                               Host-side five-frame latency benchmark
+evaluation/results/            Combined and per-model JSON reports
 
-```text
-T-MLP-for-Environmental-Noise-Cancellation/
-├── data/
-│   ├── speech/
-│   └── noise/
-├── processed_data/
-│   ├── train/
-│   ├── validation/
-│   └── test/
-├── data_pipeline/
-│   ├── data_preprocessing.py
-│   ├── inspect_data.py
-│   ├── mixing.py
-│   └── dataset.py
-├── models/
-│   ├── mlp.py
-│   ├── t_mlp.py
-│   ├── GRU.py
-│   └── tmlp_qat.py
-├── saved_models/
-│   ├── MLP_best.keras
-│   ├── TMLP_best.keras
-│   ├── GRU_best.keras
-│   └── TMLP_QAT_best.keras
-├── evaluation/
-│   ├── evaluation_all.py
-│   └── results/
-├── notebooks/
-├── requirements.txt
-└── README.md
-```
 
-Large audio datasets and model binaries can make a Git repository difficult to clone. Consider keeping raw datasets out of normal Git history and using Git LFS or an appropriate artifact store for model checkpoints if needed. Ensure any shared data files are distributed in accordance with their dataset terms.
+Raw and processed datasets are excluded by `.gitignore`. Model artifacts are currently not ignored; check their size and repository policy before pushing them to GitHub.
 
-## Roadmap
+## Datasets and license
 
-### Completed or implemented
-
-- [x] Inspect the speech and noise datasets
-- [x] Implement mono conversion and resampling to 16 kHz
-- [x] Generate controlled noisy-speech mixtures
-- [x] Implement and train the MLP baseline
-- [x] Implement and train the T-MLP
-- [x] Implement and train the GRU baseline
-- [x] Develop an initial QAT experiment
-- [x] Run a unified evaluation for MLP, T-MLP, and GRU
-- [x] Report MSE, RMSE, MAE, SI-SDR, SI-SDR improvement, and STOI
-- [x] Report results by input SNR
-- [x] Record model size and host-side latency
-
-### Remaining work
-
-- [ ] Investigate the waveform amplitude-range issue and document a controlled follow-up evaluation
-- [ ] Analyze the negative SI-SDR improvements at higher input SNRs
-- [ ] Add qualitative listening tests or other complementary speech-quality evaluation
-- [ ] Align the FP32 and QAT architectures for a controlled quantization comparison
-- [ ] Validate quantized model quality after export
-- [ ] Investigate TensorFlow Lite or another suitable deployment runtime
-- [ ] Benchmark on representative target hardware
-- [ ] Measure runtime memory and power where hardware permits
-- [ ] Verify that published checkpoints and result files correspond to the same run
-
-The existing results and checkpoints should be preserved. Follow-up experiments should be versioned separately so the currently reported results remain reproducible.
-
-## Research direction
-
-The central question is:
-
-> **Can a lightweight Temporal-MLP provide useful speech-enhancement performance with substantially lower model complexity, while maintaining acceptable quality and latency for resource-constrained audio systems?**
-
-The current results provide an initial comparison, not a definitive answer. T-MLP offers a strong parameter-count and checkpoint-size advantage and the highest mean STOI in this run; GRU performs better on several reconstruction and SI-SDR measures but has much higher host-side graph latency. Further controlled evaluation and target-device measurements are needed to determine which trade-off is most appropriate for a real application.
-
-## Datasets and acknowledgements
-
-This project uses or builds upon:
-
-- **LibriSpeech** for clean speech
-- **ESC-50** for environmental noise
-- **TensorFlow / Keras** for model development
-- **TensorFlow Model Optimization** for the initial QAT experiment
-
-Please consult the original dataset documentation and terms before redistributing data. This repository's use of dataset names does not imply endorsement by the dataset creators.
-
-## License
-
-No project license is specified in this README. Add a repository license file if you intend to grant others permission to use, modify, or distribute the code. Dataset licensing and redistribution terms must be considered separately from the code license.
+The experiments use LibriSpeech for clean speech and ESC-50 for environmental sounds. Follow each dataset’s terms when obtaining or redistributing audio. This repository does not specify a project license; add one if you intend to grant permission to reuse the code.
