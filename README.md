@@ -1,6 +1,6 @@
 # T-MLP Environmental Noise Cancellation
 
-An experimental waveform speech-enhancement project comparing a five-frame MLP, bidirectional GRU, and Temporal-MLP (T-MLP), with post-training and quantization-aware INT8 TFLite exports of the T-MLP.
+An experimental waveform speech-enhancement project comparing a five-frame MLP, bidirectional GRU, Temporal-MLP (T-MLP), and **TMLP-QAT**, the quantization-aware-trained INT8 version of the T-MLP.
 
 > **Status:** Research prototype. Current results are preliminary and do not show reliable improvement over noisy input on speech intelligibility or SI-SDR. No earbud or other target-device deployment has been validated.
 
@@ -26,7 +26,7 @@ ESC-50 environmental noise┘                         │
                            ▼                        ▼                      ▼
                        MLP-5Frame              GRU-5Frame             T-MLP-5Frame
                                                     │                      │
-                                                    │                 QAT / PTQ INT8
+                                                    │           TMLP-QAT / PTQ INT8
                                                     ▼
                               overlap-add reconstruction and evaluation
 
@@ -77,9 +77,9 @@ Two bidirectional GRU layers with 64 units each process five time steps, each co
 
 Dense(64) projects each frame; the five projected frames are flattened and passed through Dense(128), Dropout(0.1), Dense(64), and a linear 256-sample output. Flattening before the later dense layers allows the model to combine information across the five frames.
 
-### T-MLP quantization
+### TMLP-QAT (quantization-aware training)
 
-The QAT notebook transfers weights from the five-frame FP32 T-MLP into a legacy-Keras model, fine-tunes with fake quantization, and exports a full-integer TFLite model. The recorded run used TensorFlow 2.22.0 and TFMOT 0.8.1; early stopping restored the best validation weights from epoch 2. The `.tflite` file has INT8 input/output tensors. A separate PTQ export is also present.
+**TMLP-QAT** starts from the five-frame FP32 T-MLP weights, fine-tunes the model with fake quantization, and exports a full-integer TFLite model. The QAT notebook uses a legacy-Keras model. The recorded run used TensorFlow 2.22.0 and TFMOT 0.8.1; early stopping restored the best validation weights from epoch 2. The exported `TMLP_5frame_QAT_int8.tflite` model has INT8 input and output tensors. A separate post-training quantization (PTQ) export is also present.
 
 ## Evaluation
 
@@ -101,13 +101,13 @@ The evaluation artifacts are in `evaluation/results/`. The combined report is `e
 | MLP-5Frame-FP32 | 852,992 | 9.791 MB | 0.001667 | 0.6646 | −4.169 dB |
 | GRU-5Frame-FP32 | 231,168 | 2.704 MB | **0.001323** | **0.7250** | **−1.846 dB** |
 | TMLP-5Frame-FP32 | 82,432 | 0.980 MB | 0.001604 | 0.6506 | −4.506 dB |
-| TMLP-5Frame-INT8 (QAT) | — | **0.086 MB** | 0.001586 | 0.6078 | −5.714 dB |
+| **TMLP-QAT (INT8)** | — | **0.086 MB** | 0.001586 | 0.6078 | −5.714 dB |
 
 Although the models reduce mean MSE, each has lower mean STOI than the noisy input and negative mean SI-SDR improvement. GRU is strongest among these models on the reported aggregate quality metrics, but it still does not outperform the noisy baseline on mean STOI or SI-SDR improvement. The INT8 T-MLP is smallest, but its STOI and SI-SDR improvement are worse than the FP32 T-MLP. These findings do not demonstrate successful overall noise cancellation.
 
 ### SI-SDR improvement by input SNR
 
-| Input SNR | MLP-5Frame | GRU-5Frame | T-MLP-5Frame | T-MLP INT8 QAT |
+| Input SNR | MLP-5Frame | GRU-5Frame | T-MLP-5Frame | **TMLP-QAT INT8** |
 |---:|---:|---:|---:|---:|
 | −5 dB | −0.528 dB | **+1.603 dB** | −0.364 dB | −0.795 dB |
 | 0 dB | +0.192 dB | **+2.333 dB** | +0.073 dB | −1.020 dB |
@@ -128,7 +128,7 @@ All models degrade SI-SDR at +5 dB and above in this run. This points to over-pr
 | TMLP-5Frame-FP32 | `tf.function` | 0.407 ms | 0.926 ms | 0.980 MB |
 | TMLP-5Frame-FP32-TFLite | TFLite batch 1 | 0.013 ms | 0.020 ms | 0.318 MB |
 | TMLP-5Frame-PTQ-INT8 | TFLite batch 1 | 0.009 ms | 0.013 ms | 0.095 MB |
-| TMLP-5Frame-QAT-INT8 | TFLite batch 1 | 0.009 ms | 0.014 ms | 0.086 MB |
+| **TMLP-QAT INT8** | TFLite batch 1 | 0.009 ms | 0.014 ms | 0.086 MB |
 
 The benchmark ran on Windows 10 with TensorFlow 2.21.0 and Keras 3.15.1, using CPU execution. It includes model calls and output materialization but excludes audio I/O, frame/context construction, input/output quantization conversion, and overlap-add. These are host measurements, not end-to-end streaming or target-device measurements. The results are in `evaluation/results/benchmark_5frame.json`.
 
@@ -165,6 +165,7 @@ The benchmark requires the five-frame saved models and processed test set. It wr
 - All four current enhanced outputs score below the noisy baseline on mean STOI; all mean SI-SDR improvements are negative.
 - The QAT representative set uses a limited number of contexts from the first training files rather than a documented SNR-stratified calibration set.
 - QAT quality is worse than the FP32 T-MLP on mean STOI and SI-SDR improvement in the current test run.
+- **TMLP-QAT** is the quantized T-MLP model; its current evaluation does not show better enhancement quality than the noisy baseline.
 - The test set has already been used for repeated diagnostics and comparisons; future model selection should use validation data and treat a new held-out test set as the final check.
 - No listening study, target-device latency, power, or runtime-memory validation is reported.
 
